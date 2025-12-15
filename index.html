@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gravity Fruits - Animal Edition</title>
+    
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;500;700&family=Inter:wght@300;400;900&display=swap" rel="stylesheet">
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+
+    <style>
+        :root {
+            --neon-green: #00ff66;
+            --neon-pink: #ff00ff;
+            --gold: #ffd700;
+            --matte-black: #111111;
+        }
+
+        body {
+            margin: 0;
+            background-color: var(--matte-black);
+            color: white;
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        .header {
+            position: absolute;
+            top: 2rem;
+            left: 2rem;
+            pointer-events: auto;
+        }
+
+        h1 {
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 3rem;
+            margin: 0;
+            letter-spacing: -2px;
+            opacity: 0.9;
+        }
+
+        .sub-header {
+            font-family: 'Space Grotesk', sans-serif;
+            color: var(--gold);
+            font-size: 1rem;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            margin-bottom: 10px;
+            font-weight: bold;
+        }
+
+        .controls { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+
+        button {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: white;
+            padding: 12px 20px;
+            font-family: 'Space Grotesk', sans-serif;
+            font-weight: 700;
+            cursor: pointer;
+            border-radius: 8px;
+            text-transform: uppercase;
+            backdrop-filter: blur(5px);
+            transition: all 0.2s;
+        }
+
+        button:hover { background: rgba(255, 255, 255, 0.2); color: var(--gold); border-color: var(--gold); }
+
+        #pen-toggle.active {
+            background: rgba(0, 255, 102, 0.1);
+            border-color: var(--neon-green);
+            color: var(--neon-green);
+        }
+
+        #music-toggle.active {
+            background: rgba(255, 0, 255, 0.1);
+            border-color: var(--neon-pink);
+            color: var(--neon-pink);
+        }
+
+        #game-container {
+            position: relative;
+            width: 1280px;
+            height: 720px;
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 16px;
+            overflow: hidden;
+            box-shadow: 0 0 50px rgba(0,0,0,0.8);
+            background: #0d0d0d;
+        }
+
+        canvas { display: block; width: 100%; height: 100%; }
+
+        #loading {
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 1.5rem;
+            animation: pulse 1s infinite;
+        }
+        @keyframes pulse { 0% { opacity: 0.5; } 100% { opacity: 1; } }
+
+        /* WIN SCREEN */
+        #win-overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.8);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 1s;
+        }
+        #win-overlay.visible { opacity: 1; pointer-events: auto; }
+        
+        .win-title {
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 6rem;
+            font-weight: bold;
+            color: var(--gold);
+            text-shadow: 0 0 50px var(--gold);
+            animation: bounce 1s infinite alternate;
+        }
+        .win-score {
+            font-family: 'Space Grotesk', sans-serif;
+            font-size: 2rem;
+            color: white;
+            margin-top: 10px;
+        }
+        @keyframes bounce { from { transform: scale(1); } to { transform: scale(1.1); } }
+
+        #input_video { display: none; }
+    </style>
+</head>
+<body>
+
+    <audio id="bgm" src="animal_entry.mp3" loop></audio>
+
+    <div id="ui-layer">
+        <div class="header">
+            <h1>GRAVITY FRUITS</h1>
+            <div class="sub-header" id="status-text">Collect 2 fruits to win!</div>
+            
+            <div class="controls">
+                <button id="music-toggle" onclick="toggleAudio()">🔇 Play Jamal Kudu</button>
+                <button id="pen-toggle" onclick="togglePenMode()">🖌️ Draw Mode: OFF</button>
+                <button onclick="resetGame()">🔄 Restart Game</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="game-container">
+        <div id="loading">GROWING FRUITS...</div>
+        <canvas id="output_canvas"></canvas>
+        
+        <div id="win-overlay">
+            <div class="win-title">VICTORY!</div>
+            <div class="win-score">Target Reached: 4 Points</div>
+            <button onclick="resetGame()" style="font-size: 1.5rem; padding: 20px 40px; margin-top: 30px; background: var(--gold); color: black;">PLAY AGAIN</button>
+        </div>
+    </div>
+
+    <video id="input_video"></video>
+
+    <script>
+        // --- AUDIO SYSTEM ---
+        let audioContext = null;
+        let isAudioOn = false;
+
+        function initAudio() {
+            if (!audioContext) {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            }
+        }
+
+        // Keep generative SFX for interactions (Pop/Win)
+        function playTone(freq, type = 'sine', duration = 0.1, vol = 0.1) {
+            if (!audioContext) return;
+            const osc = audioContext.createOscillator();
+            const gain = audioContext.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioContext.currentTime);
+            gain.gain.setValueAtTime(vol, audioContext.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(audioContext.destination);
+            osc.start();
+            osc.stop(audioContext.currentTime + duration);
+        }
+
+        function playWinSound() {
+            if (!audioContext) return;
+            [261.63, 329.63, 392.00, 523.25].forEach((freq, i) => {
+                setTimeout(() => playTone(freq, 'triangle', 0.5, 0.2), i * 150);
+            });
+        }
+
+        function playPopSound() {
+            playTone(600 + Math.random()*200, 'sine', 0.1, 0.1);
+        }
+
+        // MUSIC TOGGLE (Controls the MP3 file)
+        function toggleAudio() {
+            initAudio(); // Wake up audio context for SFX
+            const bgm = document.getElementById('bgm');
+            const btn = document.getElementById('music-toggle');
+            
+            isAudioOn = !isAudioOn;
+
+            if (isAudioOn) {
+                if (audioContext.state === 'suspended') audioContext.resume();
+                
+                // Try to play the MP3
+                bgm.play().then(() => {
+                    btn.innerHTML = "🔊 Music: ON";
+                    btn.classList.add('active');
+                }).catch(e => {
+                    alert("Music file not found! Please download 'Jamal Kudu' (Animal Entry) mp3, rename it to 'animal_entry.mp3' and put it in this folder.");
+                    console.error(e);
+                    isAudioOn = false; // Reset if failed
+                });
+
+            } else {
+                bgm.pause();
+                btn.innerHTML = "🔇 Play Jamal Kudu";
+                btn.classList.remove('active');
+            }
+        }
+
+        // --- CONFIGURATION ---
+        const WIDTH = 1280;
+        const HEIGHT = 720;
+        const FRUIT_LIST = ['🍎', '🍌', '🍇', '🍊', '🍓', '🍑', '🍍', '🥝', '🍒', '🍈'];
+        
+        // --- GAME RULES ---
+        const POINTS_PER_FRUIT = 2; 
+        const WIN_TARGET_COUNT = 2; 
+        const TOTAL_SPAWN = 10; 
+        
+        // --- GLOBAL STATE ---
+        let isPenEnabled = false;
+        let paths = [], currentPath = [];
+        let score = 0;
+        let displayScore = 0;
+        let gameWon = false;
+        let fireworks = []; 
+
+        // --- PHYSICS ENGINE ---
+        const Engine = Matter.Engine,
+              Bodies = Matter.Bodies,
+              Composite = Matter.Composite,
+              Constraint = Matter.Constraint,
+              Query = Matter.Query,
+              Common = Matter.Common;
+
+        const engine = Engine.create();
+        const world = engine.world;
+        engine.gravity.y = 1;
+
+        const canvas = document.getElementById('output_canvas');
+        canvas.width = WIDTH;
+        canvas.height = HEIGHT;
+        const ctx = canvas.getContext('2d');
+
+        // --- SCENE SETUP ---
+        const ground = Bodies.rectangle(WIDTH / 2, HEIGHT + 30, WIDTH, 60, { isStatic: true, render: { fillStyle: '#222' } });
+        const wallL = Bodies.rectangle(-30, HEIGHT / 2, 60, HEIGHT, { isStatic: true });
+        const wallR = Bodies.rectangle(WIDTH + 30, HEIGHT / 2, 60, HEIGHT, { isStatic: true });
+
+        // TABLE (Left)
+        const table = Bodies.rectangle(300, 500, 400, 20, { isStatic: true, render: { fillStyle: '#444' } });
+        const leg1 = Bodies.rectangle(150, 575, 20, 130, { isStatic: true, render: { fillStyle: '#333' } });
+        const leg2 = Bodies.rectangle(450, 575, 20, 130, { isStatic: true, render: { fillStyle: '#333' } });
+
+        // BIGGER BOX (Right)
+        const BOX_X = 1000, BOX_Y = 600, BOX_W = 400, BOX_H = 200; 
+        const BOX_BOUNDS = {
+            minX: BOX_X - BOX_W/2 + 20,
+            maxX: BOX_X + BOX_W/2 - 20,
+            minY: BOX_Y - BOX_H/2,
+            maxY: BOX_Y + BOX_H/2
+        };
+
+        const boxBottom = Bodies.rectangle(BOX_X, BOX_Y + BOX_H/2, BOX_W, 20, { isStatic: true, render: { fillStyle: '#666' } });
+        const boxL = Bodies.rectangle(BOX_X - BOX_W/2 + 10, BOX_Y, 20, BOX_H, { isStatic: true, render: { fillStyle: '#666' } });
+        const boxR = Bodies.rectangle(BOX_X + BOX_W/2 - 10, BOX_Y, 20, BOX_H, { isStatic: true, render: { fillStyle: '#666' } });
+
+        Composite.add(world, [ground, wallL, wallR, table, leg1, leg2, boxBottom, boxL, boxR]);
+
+        // --- SPAWN JUMBO FRUITS ---
+        let fruitBodies = [];
+
+        function spawnFruits() {
+            fruitBodies.forEach(b => Composite.remove(world, b));
+            fruitBodies = [];
+            score = 0;
+            displayScore = 0;
+            gameWon = false;
+            fireworks = [];
+            document.getElementById('win-overlay').classList.remove('visible');
+            
+            if(isAudioOn) playPopSound();
+
+            for (let i = 0; i < TOTAL_SPAWN; i++) {
+                const x = Common.random(150, 450);
+                const y = Common.random(-600, -100); 
+                const emoji = FRUIT_LIST[i % FRUIT_LIST.length]; 
+                const size = 90; 
+
+                const body = Bodies.circle(x, y, size/2.2, { 
+                    restitution: 0.3,
+                    friction: 0.6,
+                    density: 0.002,
+                    label: 'fruit',
+                    render: { sprite: { texture: emoji } }
+                });
+                
+                fruitBodies.push(body);
+            }
+            Composite.add(world, fruitBodies);
+        }
+        spawnFruits();
+
+        // --- HANDS & INTERACTION ---
+        const handStates = { 0: { isPinching: false, isWriting: false, constraint: null }, 1: { isPinching: false, isWriting: false, constraint: null } };
+        let currentResults = null;
+        const CAM_W = 320, CAM_H = 180, CAM_X = WIDTH - CAM_W - 20, CAM_Y = 20;
+
+        function togglePenMode() {
+            isPenEnabled = !isPenEnabled;
+            const btn = document.getElementById('pen-toggle');
+            const status = document.getElementById('status-text');
+            if (isPenEnabled) {
+                btn.innerHTML = "🖌️ Draw Mode: ON";
+                btn.classList.add('active');
+                status.innerHTML = "☝️ Point Index Finger to Draw";
+            } else {
+                btn.innerHTML = "🖌️ Draw Mode: OFF";
+                btn.classList.remove('active');
+                status.innerHTML = "Collect 2 fruits to win!";
+                if(currentPath.length > 0) { paths.push([...currentPath]); currentPath = []; }
+            }
+        }
+        
+        function resetGame() { spawnFruits(); paths = []; currentPath = []; }
+
+        // --- FIREWORKS ---
+        class Firework {
+            constructor(x, y) {
+                this.particles = [];
+                const colors = ['#ff0040', '#00ff66', '#ffff00', '#00ccff', '#ff00ff'];
+                for(let i=0; i<40; i++) {
+                    const angle = (Math.PI * 2 * i) / 40;
+                    const speed = Math.random() * 8 + 3;
+                    this.particles.push({
+                        x: x, y: y,
+                        vx: Math.cos(angle) * speed,
+                        vy: Math.sin(angle) * speed,
+                        color: colors[Math.floor(Math.random() * colors.length)],
+                        alpha: 1
+                    });
+                }
+            }
+            update() {
+                this.particles.forEach(p => {
+                    p.x += p.vx; p.y += p.vy; p.vy += 0.15; p.alpha -= 0.015;
+                });
+                this.particles = this.particles.filter(p => p.alpha > 0);
+            }
+            draw(ctx) {
+                this.particles.forEach(p => {
+                    ctx.globalAlpha = p.alpha; ctx.fillStyle = p.color;
+                    ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, Math.PI*2); ctx.fill();
+                });
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        // --- RENDER LOOP ---
+        const videoElement = document.getElementById('input_video');
+        
+        function render() {
+            Matter.Engine.update(engine, 1000 / 60);
+
+            // 1. Background
+            ctx.fillStyle = '#0d0d0d';
+            ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+            // --- LIKHITH HP BACKGROUND TEXT ---
+            ctx.save();
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.05)'; 
+            ctx.font = "900 150px Inter"; 
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText("LIKHITH HP", WIDTH/2, HEIGHT/2);
+            ctx.restore();
+
+            // 2. Score Logic (With Multiplier)
+            let currentCount = 0;
+            fruitBodies.forEach(fruit => {
+                if (fruit.position.x > BOX_BOUNDS.minX && 
+                    fruit.position.x < BOX_BOUNDS.maxX &&
+                    fruit.position.y > BOX_BOUNDS.minY &&
+                    fruit.position.y < BOX_BOUNDS.maxY) {
+                    currentCount++;
+                }
+            });
+            score = currentCount;
+            displayScore = score * POINTS_PER_FRUIT; 
+            
+            // CHECK WIN CONDITION: 2 Fruits
+            if (score >= WIN_TARGET_COUNT && !gameWon) {
+                gameWon = true;
+                playWinSound(); // Trigger Win Audio
+                document.getElementById('win-overlay').classList.add('visible');
+                for(let i=0; i<5; i++) fireworks.push(new Firework(WIDTH/2 + (Math.random()-0.5)*400, HEIGHT/2));
+            }
+
+            // 3. Draw Ink
+            ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+            paths.forEach(p => {
+                ctx.beginPath(); ctx.moveTo(p[0].x, p[0].y);
+                for(let i=1; i<p.length; i++) ctx.lineTo(p[i].x, p[i].y);
+                ctx.strokeStyle = '#00ff66'; ctx.lineWidth = 4; ctx.stroke();
+            });
+            if(currentPath.length > 1) {
+                ctx.beginPath(); ctx.moveTo(currentPath[0].x, currentPath[0].y);
+                for(let i=1; i<currentPath.length; i++) ctx.lineTo(currentPath[i].x, currentPath[i].y);
+                ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.stroke();
+            }
+
+            // 4. Draw Bodies (Fruits & Walls)
+            const bodies = Composite.allBodies(world);
+            ctx.lineWidth = 2;
+            bodies.forEach(body => {
+                if (body.label === 'fruit') {
+                    ctx.save();
+                    ctx.translate(body.position.x, body.position.y);
+                    ctx.rotate(body.angle);
+                    ctx.font = "80px Arial"; 
+                    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+                    ctx.fillText(body.render.sprite.texture, 0, 8);
+                    ctx.restore();
+                } else {
+                    ctx.beginPath();
+                    const v = body.vertices;
+                    ctx.moveTo(v[0].x, v[0].y);
+                    for (let i = 1; i < v.length; i++) ctx.lineTo(v[i].x, v[i].y);
+                    ctx.lineTo(v[0].x, v[0].y);
+                    ctx.fillStyle = body.render.fillStyle || '#fff';
+                    ctx.strokeStyle = '#111';
+                    ctx.fill(); ctx.stroke();
+                }
+            });
+
+            // 5. Scoreboard
+            ctx.fillStyle = '#222';
+            ctx.fillRect(BOX_X - 70, BOX_Y - 25, 140, 50);
+            ctx.fillStyle = score >= WIN_TARGET_COUNT ? '#00ff66' : '#ffd700';
+            ctx.font = "bold 30px Space Grotesk";
+            ctx.textAlign = "center";
+            ctx.fillText(`${displayScore} / ${WIN_TARGET_COUNT * POINTS_PER_FRUIT}`, BOX_X, BOX_Y + 10);
+            ctx.font = "10px Space Grotesk";
+            ctx.fillStyle = "#888";
+            ctx.fillText("POINTS", BOX_X, BOX_Y + 20);
+
+            // 6. Fireworks
+            if (gameWon) {
+                if (Math.random() < 0.05) fireworks.push(new Firework(Math.random()*WIDTH, Math.random()*HEIGHT/2));
+                fireworks.forEach(fw => { fw.update(); fw.draw(ctx); });
+                fireworks = fireworks.filter(fw => fw.particles.length > 0);
+            }
+
+            // 7. PIP Camera
+            ctx.save();
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+            ctx.strokeRect(CAM_X - 2, CAM_Y - 2, CAM_W + 4, CAM_H + 4);
+            ctx.translate(CAM_X + CAM_W, CAM_Y); ctx.scale(-1, 1);
+            ctx.drawImage(videoElement, 0, 0, CAM_W, CAM_H);
+            ctx.restore();
+
+            // 8. Hands
+            if (currentResults && currentResults.multiHandLandmarks) {
+                currentResults.multiHandLandmarks.forEach((landmarks, i) => {
+                    const label = currentResults.multiHandedness[i]?.label || (i===0?'Left':'Right');
+                    const color = label === 'Left' ? '#00f3ff' : '#ff00ff';
+                    const state = handStates[i];
+
+                    if (state && state.constraint) {
+                        const bPos = state.constraint.bodyB.position;
+                        const offset = state.constraint.pointB;
+                        const p1 = state.constraint.pointA;
+                        ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(bPos.x + offset.x, bPos.y + offset.y);
+                        ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.setLineDash([5, 5]); ctx.stroke(); ctx.setLineDash([]);
+                    }
+
+                    // Skeleton
+                    ctx.strokeStyle = state.isPinching ? color : (state.isWriting ? '#00ff66' : 'rgba(255,255,255,0.2)');
+                    ctx.lineWidth = (state.isPinching || state.isWriting) ? 4 : 2;
+                    ctx.beginPath();
+                    const connections = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[0,9],[9,10],[10,11],[11,12],[0,13],[13,14],[14,15],[15,16],[0,17],[17,18],[18,19],[19,20],[5,9],[9,13],[13,17],[0,17]];
+                    connections.forEach(([j, k]) => {
+                        const p1 = landmarks[j], p2 = landmarks[k];
+                        ctx.moveTo((1 - p1.x) * WIDTH, p1.y * HEIGHT);
+                        ctx.lineTo((1 - p2.x) * WIDTH, p2.y * HEIGHT);
+                    });
+                    ctx.stroke();
+
+                    // Joints
+                    landmarks.forEach((lm, index) => {
+                        const cx = (1 - lm.x) * WIDTH, cy = lm.y * HEIGHT;
+                        ctx.beginPath();
+                        let r=3, fill='#fff';
+                        if(index===8) { r=8; if(state.isWriting) fill='#00ff66'; else if(state.isPinching) fill=color; }
+                        ctx.arc(cx, cy, r, 0, Math.PI*2);
+                        ctx.fillStyle = fill; ctx.fill();
+                    });
+                });
+            }
+            requestAnimationFrame(render);
+        }
+        render();
+
+        // --- MEDIAPIPE ---
+        const loading = document.getElementById('loading');
+        function onResults(results) {
+            loading.style.display = 'none';
+            currentResults = results;
+            let anyoneWriting = false;
+            if (results.multiHandLandmarks) {
+                results.multiHandLandmarks.forEach((landmarks, index) => {
+                    if (!handStates[index]) handStates[index] = { isPinching: false, isWriting: false, constraint: null };
+                    const state = handStates[index];
+                    const idx = landmarks[8], thm = landmarks[4], mid = landmarks[12], midPip = landmarks[10];
+                    const x = (1 - idx.x) * WIDTH, y = idx.y * HEIGHT;
+                    const pinchDist = Math.hypot((1 - idx.x) - (1 - thm.x), idx.y - thm.y);
+                    const isPointing = (mid.y > midPip.y) && (pinchDist > 0.1);
+
+                    if (pinchDist < 0.05 && !state.isPinching && !state.isWriting) startGrab(index, x, y);
+                    else if (pinchDist > 0.08 && state.isPinching) endGrab(index);
+                    else if (state.isPinching) updateGrab(index, x, y);
+
+                    if (isPenEnabled && isPointing && !state.isPinching) { state.isWriting = true; anyoneWriting = true; currentPath.push({x, y}); }
+                    else { state.isWriting = false; }
+                });
+            }
+            if (!anyoneWriting && currentPath.length > 0) { paths.push([...currentPath]); currentPath = []; }
+        }
+
+        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7 });
+        hands.onResults(onResults);
+        const camera = new Camera(videoElement, { onFrame: async () => await hands.send({image: videoElement}), width: 1280, height: 720 });
+        camera.start();
+
+        function startGrab(i, x, y) {
+            const bodies = Composite.allBodies(world).filter(b => !b.isStatic && b.label === 'fruit');
+            const clicked = Query.point(bodies, { x, y });
+            if (clicked.length > 0) {
+                const body = clicked[0];
+                const state = handStates[i];
+                state.isPinching = true;
+                state.constraint = Constraint.create({ pointA: { x, y }, bodyB: body, pointB: { x: x - body.position.x, y: y - body.position.y }, stiffness: 0.1, damping: 0.1, length: 0 });
+                Composite.add(world, state.constraint);
+                if(isAudioOn) playTone(150, 'triangle', 0.05, 0.05);
+            }
+        }
+        function updateGrab(i, x, y) { if (handStates[i].constraint) handStates[i].constraint.pointA = { x, y }; }
+        function endGrab(i) { if (handStates[i].constraint) { Composite.remove(world, handStates[i].constraint); handStates[i].constraint = null; } handStates[i].isPinching = false; }
+    </script>
+</body>
+</html>
